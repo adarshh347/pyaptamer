@@ -159,6 +159,44 @@ class TestAptaTransModel:
         assert torch.all(output >= 0.0) and torch.all(output <= 1.0)
         assert not torch.allclose(output[0], output[1], atol=1e-5)
 
+    def test_serialization_roundtrip(
+        self,
+        embeddings: tuple[EncoderPredictorConfig, EncoderPredictorConfig],
+        tmp_path,
+    ):
+        """Check that AptaTrans can be saved and loaded via torch.save/load."""
+        model = AptaTrans(
+            apta_embedding=embeddings[0],
+            prot_embedding=embeddings[1],
+            in_dim=32,
+            n_encoder_layers=2,
+            n_heads=4,
+            conv_layers=[2, 2, 2],
+        )
+
+        path = tmp_path / "model.pt"
+        torch.save(model.state_dict(), path)
+
+        model2 = AptaTrans(
+            apta_embedding=embeddings[0],
+            prot_embedding=embeddings[1],
+            in_dim=32,
+            n_encoder_layers=2,
+            n_heads=4,
+            conv_layers=[2, 2, 2],
+        )
+        model2.load_state_dict(torch.load(path, weights_only=True))
+
+        x_apta = torch.randint(high=16, size=(2, 10))
+        x_prot = torch.randint(high=16, size=(2, 10))
+
+        model.eval()
+        model2.eval()
+        with torch.no_grad():
+            out1 = model(x_apta, x_prot)
+            out2 = model2(x_apta, x_prot)
+        assert torch.allclose(out1, out2)
+
 
 class MockAptaTransNeuralNet(nn.Module):
     """Mock AptaTrans model for testing pipeline."""

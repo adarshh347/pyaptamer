@@ -20,6 +20,32 @@ from pyaptamer.aptatrans.layers._encoder import (
 from pyaptamer.aptatrans.layers._interaction_map import InteractionMap
 
 
+class _EncoderModule(nn.Module):
+    """Wrapper module for the encoder pipeline (embedding -> positional encoding ->
+    transformer encoder with padding mask).
+
+    This replaces a lambda-based forward override on nn.ModuleList that broke
+    torch.save, torch.jit.script, and Lightning checkpointing.
+    """
+
+    def __init__(
+        self,
+        embedding: nn.Embedding,
+        pos_encoding: "PositionalEncoding",
+        encoder: nn.TransformerEncoder,
+    ) -> None:
+        super().__init__()
+        self.embedding = embedding
+        self.pos_encoding = pos_encoding
+        self.encoder = encoder
+
+    def forward(self, x: Tensor) -> Tensor:
+        return self.encoder(
+            self.pos_encoding(self.embedding(x)),
+            src_key_padding_mask=(x == 0),
+        )
+
+
 class AptaTrans(nn.Module):
     """AptaTrans deep neural network as described in [1]_.
 
@@ -52,8 +78,8 @@ class AptaTrans(nn.Module):
     ----------
     inplanes : int
         Number of input channels for the first convolutional layer.
-    encoder_apta, encoder_prot : nn.Sequential
-        Sequential container of (embedding -> positional encoding -> transformer)
+    encoder_apta, encoder_prot : _EncoderModule
+        Encoder modules wrapping (embedding -> positional encoding -> transformer)
         layers for aptamers and proteins, respectively.
     token_predictor_apta, token_predictor_prot : TokenPredictor
         Token predictor layers for aptamers and proteins, respectively. Only used
@@ -177,7 +203,7 @@ class AptaTrans(nn.Module):
         n_encoder_layers: int,
         n_heads: int,
         dropout: float,
-    ) -> tuple[nn.Sequential, TokenPredictor]:
+    ) -> tuple[_EncoderModule, TokenPredictor]:
         """
         Initialize a (transformer-based) encoder consisting of (embedding -> positional
         encoding -> transformer) layers and a corresponding token predictor for masked
@@ -185,8 +211,8 @@ class AptaTrans(nn.Module):
 
         Returns
         -------
-        nn.ModuleList
-            A sequential container with the encoder's architectural components.
+        _EncoderModule
+            Module wrapping embedding, positional encoding, and transformer encoder.
         TokenPredictor
             A token predictor layer for masked token and secondary structure prediction.
         """
@@ -218,13 +244,7 @@ class AptaTrans(nn.Module):
             d_out_ss=embedding_config.target_dim,
         )
 
-        encoder_module = nn.ModuleList([embedding, pos_encoding, encoder])
-
-        # pass the the encoder a padding mask to ignore zero-padded tokens
-        encoder_module.forward = lambda x: encoder(
-            pos_encoding(embedding(x)),
-            src_key_padding_mask=(x == 0),  # padding mask
-        )
+        encoder_module = _EncoderModule(embedding, pos_encoding, encoder)
 
         return (encoder_module, token_predictor)
 
