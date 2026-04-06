@@ -15,35 +15,39 @@ class MoleculeLoader:
     Parameters
     ------------
     path : str, Path, or list thereof
-        file location or list of file locations with molecule files
-        str can be any of the following... [fill in]
+        File location or list of file locations with molecule files.
+        Strings are converted to ``pathlib.Path`` objects internally.
 
-        the following formats are currently supported:
+        The following formats are currently supported:
 
         * ``pdb`` format
-
-    index : list, or pandas.Index coercible, optional
-        row index for the structure; if None, integer RangeIndex is assumed
 
     columns : list, optional
         column names for the structure; if None, defaults to ["sequence"]
 
     ignore_duplicates : bool, optional, default=False
         if True, removes duplicate sequences (keeping the first occurrence).
+
+    Raises
+    ------
+    FileNotFoundError
+        If any of the provided paths do not exist.
     """
 
-    def __init__(self, path, index=None, columns=None, ignore_duplicates=False):
+    def __init__(self, path, columns=None, ignore_duplicates=False):
         self.path = path
-        self.index = index
         self.columns = columns
         self.ignore_duplicates = ignore_duplicates
         if isinstance(path, str):
-            path = [Path(path)]
-            self._path = path
+            self._path = [Path(path)]
         elif isinstance(path, Path):
             self._path = [path]
         elif isinstance(path, list):
             self._path = [Path(p) if isinstance(p, str) else p for p in path]
+
+        for p in self._path:
+            if not p.exists():
+                raise FileNotFoundError(f"Path does not exist: {p}")
 
     def to_df_seq(self):
         """Return a pd.DataFrame of sequences with MultiIndex (path, chain_id).
@@ -71,7 +75,12 @@ class MoleculeLoader:
 
         columns = ["sequence"] if self.columns is None else self.columns
 
-        return pd.DataFrame(sequences, index=index, columns=columns)
+        df = pd.DataFrame(sequences, index=index, columns=columns)
+
+        if self.ignore_duplicates:
+            df = df[~df["sequence"].duplicated(keep="first")]
+
+        return df
 
     def _determine_type(self, path):
         suffix = path.suffix.lower()
